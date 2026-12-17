@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>СвітлоДім — Резервне живлення під ключ у Києві та області</title>
+  <meta name="description" content="Підбір і монтаж систем резервного живлення (інвертор + LiFePO4) під ключ у Києві та області. Розрахунок ємності та вартості за 30 секунд.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="page">
+    <header class="brand-bar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">⚡</span>
+        <span class="brand-name">СвітлоДім</span>
+      </div>
+      <span class="brand-region">Київ та область</span>
+    </header>
+
+    <main class="main">
+      <section id="hero" class="card hero">
+        <h1>Світло вдома без відключень — під ключ за 1 день</h1>
+        <p class="hero-sub">Підберемо інвертор і LiFePO4-акумулятор для квартири, будинку чи офісу та порахуємо вартість із монтажем.</p>
+        <button type="button" id="startBtn" class="btn btn-primary">Розрахувати систему за 30 секунд</button>
+      </section>
+
+      <section id="quiz" class="card quiz hidden" aria-live="polite">
+        <div class="progress-track" aria-hidden="true">
+          <div id="bar" class="progress-bar"></div>
+        </div>
+        <h2 id="qTitle" class="quiz-title"></h2>
+        <div id="qOpts" class="opts"></div>
+        <div class="quiz-nav">
+          <button type="button" id="back" class="btn btn-ghost">← Назад</button>
+        </div>
+      </section>
+
+      <section id="result" class="card result hidden" aria-live="polite">
+        <div class="res-box">
+          <p class="res-label">Рекомендована ємність LiFePO4</p>
+          <p id="resKwh" class="res-kwh"></p>
+          <p id="resClass" class="res-class"></p>
+          <p class="res-price-wrap">
+            <span class="res-price-label">Орієнтовно під ключ (обладнання + монтаж):</span>
+            <strong id="resPrice" class="res-price"></strong>
+          </p>
+        </div>
+
+        <a id="tgBtn" class="btn btn-tg" href="#" role="button">Отримати детальний кошторис у Telegram</a>
+
+        <div class="divider"><span>або залиште номер для дзвінка інженера</span></div>
+
+        <form id="leadForm" class="lead-form" novalidate>
+          <div class="field">
+            <label for="name">Ваше ім’я</label>
+            <input id="name" name="name" type="text" autocomplete="given-name" placeholder="Олександр">
+          </div>
+
+          <div class="field">
+            <label for="phone">Номер телефону</label>
+            <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="067 123 45 67" required>
+          </div>
+
+          <div class="field">
+            <label for="contact">Як зручніше зв’язатися</label>
+            <select id="contact" name="contact">
+              <option value="call">Дзвінок</option>
+              <option value="telegram">Telegram</option>
+              <option value="viber">Viber</option>
+            </select>
+          </div>
+
+          <button type="submit" id="sendBtn" class="btn btn-primary">Отримати точний розрахунок</button>
+          <p id="sendMsg" class="status-msg" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <div id="debug" class="debug hidden" aria-hidden="true"></div>
+    </main>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

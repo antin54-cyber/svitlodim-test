@@ -1,0 +1,115 @@
+{
+  "valyuta": "UAH",
+  "valyuta_symvol": "грн",
+  "dod": 0.8,
+  "formula_opys": "rawKwh = (navantazhennya_vt[q2] * godyny[q3] * koef_zhytla[q1]) / 1000 / dod; округлити вгору до найближчого значення з standartni_yemnosti_kvtg (якщо більше 20 — обрати 20).",
+  "standartni_yemnosti_kvtg": [2.5, 5, 10, 15, 20],
+  "koef_zhytla": {
+    "kvartyra": 1.0,
+    "budynok": 1.25,
+    "ofis": 1.15
+  },
+  "navantazhennya_vt": {
+    "bazovyi": 300,
+    "holodylnyk_kotel": 750,
+    "povna_avtonomiya": 1800
+  },
+  "godyny": {
+    "do_4": 4,
+    "6_8": 7,
+    "12_plus": 12
+  },
+  "termin_priorytet": {
+    "tsoho_tyzhnya": "hot",
+    "tsoho_misyatsya": "warm",
+    "poky_prytsinyayus": "cold"
+  },
+  "systemy": [
+    {
+      "yemnist_kvtg": 2.5,
+      "yemnist_tekst": "2,5 кВт·год",
+      "invertor_kvt": "3 кВт",
+      "klas": "Базова 2,5 кВт·год + інвертор 3 кВт",
+      "tsina_vid_grn": 65000,
+      "tsina_do_grn": 85000,
+      "tsina_tekst": "65 000 – 85 000 грн",
+      "shcho_vkhodyt": "інвертор 3 кВт + АКБ LiFePO4 2,5 кВт·год + автоматика + монтаж під ключ",
+      "tochnist": "оцінка"
+    },
+    {
+      "yemnist_kvtg": 5,
+      "yemnist_tekst": "5 кВт·год",
+      "invertor_kvt": "5–6 кВт",
+      "klas": "Комфорт 5 кВт·год + інвертор 5–6 кВт",
+      "tsina_vid_grn": 88000,
+      "tsina_do_grn": 115000,
+      "tsina_tekst": "88 000 – 115 000 грн",
+      "shcho_vkhodyt": "гібридний інвертор 5–6 кВт + АКБ LiFePO4 5 кВт·год + щит захисту + монтаж під ключ",
+      "tochnist": "оцінка"
+    },
+    {
+      "yemnist_kvtg": 10,
+      "yemnist_tekst": "10 кВт·год",
+      "invertor_kvt": "6 кВт",
+      "klas": "Оптимальна 10 кВт·год + інвертор 6 кВт",
+      "tsina_vid_grn": 135000,
+      "tsina_do_grn": 175000,
+      "tsina_tekst": "135 000 – 175 000 грн",
+      "shcho_vkhodyt": "гібридний інвертор 6 кВт + АКБ LiFePO4 10 кВт·год + захисна автоматика + монтаж під ключ",
+      "tochnist": "оцінка"
+    },
+    {
+      "yemnist_kvtg": 15,
+      "yemnist_tekst": "15 кВт·год",
+      "invertor_kvt": "8–10 кВт",
+      "klas": "Посилена 15 кВт·год + інвертор 8–10 кВт",
+      "tsina_vid_grn": 195000,
+      "tsina_do_grn": 250000,
+      "tsina_tekst": "195 000 – 250 000 грн",
+      "shcho_vkhodyt": "гібридний інвертор 8–10 кВт + блок АКБ LiFePO4 15 кВт·год + щит АВР + монтаж під ключ",
+      "tochnist": "оцінка"
+    },
+    {
+      "yemnist_kvtg": 20,
+      "yemnist_tekst": "20 кВт·год",
+      "invertor_kvt": "10–12 кВт",
+      "klas": "Максимальна 20 кВт·год + інвертор 10–12 кВт",
+      "tsina_vid_grn": 265000,
+      "tsina_do_grn": 350000,
+      "tsina_tekst": "265 000 – 350 000 грн",
+      "shcho_vkhodyt": "інвертор 10–12 кВт (1 або 3 фази) + блок АКБ LiFePO4 20 кВт·год + повна автоматика + монтаж під ключ",
+      "tochnist": "оцінка"
+    }
+  ],
+  "prymitka_tsiny": "оцінка: вилки цін під ключ по Києву та області сформовані на основі відкритих пропозицій 2025–2026 рр. (обладнання середнього та А-класу типу Deye/Pylontech/Dyness + монтаж 9 000–25 000 грн + кабелі та автоматика). Точний кошторис залежить від бренду, курсу валют і складності щитка.",
+  "dzherela": [
+    {
+      "nazva": "SolarLine Україна — комплекти резервного живлення Deye + LiFePO4 (5–15 кВт·год)",
+      "url": "https://solarline.com.ua/",
+      "data": "2026-12-18",
+      "tochnist": "оцінка",
+      "komentar": "Орієнтири цін на комплекти обладнання Deye + Pylontech/LiFePO4 в Україні (2025–2026)."
+    },
+    {
+      "nazva": "Reserve Power Київ — комплекти інвертор + LiFePO4 та монтаж під ключ у Києві й області",
+      "url": "https://reserve-power.com.ua/",
+      "data": "2026-12-18",
+      "tochnist": "оцінка",
+      "komentar": "Вартість стандартного монтажу (9 000–16 000 грн), матеріалів і пусконалагодження у Києві."
+    },
+    {
+      "nazva": "TerraDim Україна — комплекти Deye 6 кВт + LiFePO4 5 кВт·год",
+      "url": "https://terradim.com.ua/",
+      "data": "2026-12-18",
+      "tochnist": "оцінка",
+      "komentar": "Ціни на базові квартирні комплекти 5 кВт·год та комплектуючі щитка."
+    },
+    {
+      "nazva": "AKB-Plus Україна — комплекти А-брендів (Deye, Sunsynk, Dyness) 5–10 кВт·год",
+      "url": "https://akb-plus.ua/",
+      "data": "2026-12-18",
+      "tochnist": "оцінка",
+      "komentar": "Верхня межа цін для рішень А-класу 10–20 кВт·год в Україні (2025–2026)."
+    }
+  ]
+}
