@@ -1,4 +1,4 @@
-// СвітлоДім · квиз-лендинг. Логика: Альфа; вёрстка и тексты: Гамма (index.html, style.css, teksty.json, raschet.json).
+// СвітлоДім · квиз-лендинг: квиз, расчёт, заявки (сайт и Telegram), события. Тексты и расчёт — data.js.
 // Секретов здесь нет: только публичный адрес приёма (EXEC) и имя бота.
 const EXEC = 'https://script.google.com/macros/s/AKfycbzYM2as658NNji5HJMs-tG_rRI4wsN-wDy5hAuRPqEYh0oPrf_3ZdFJ-hu97yGpbyTRWw/exec';         // адрес развёрнутого Apps Script (…/exec)
 const BOT = 'SWETODOM_BOT';            // без @
@@ -39,7 +39,8 @@ if (DEBUG) {
 
 // ---------- Телефон Украины → +380XXXXXXXXX (то же правило, что на сервере) ----------
 function normTel(v) {
-  v = String(v || '');
+  // Номера из контактов iOS/Android приходят с невидимыми знаками направления текста и длинными тире — убираем.
+  v = String(v || '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u00a0]/g, ' ').replace(/[\u2010-\u2015\u2212]/g, '-');
   if (/[^\d\s()+\-.]/.test(v)) return null;
   let d = v.replace(/\D/g, '');
   if (d.length === 9) d = '380' + d;
@@ -106,13 +107,14 @@ let tgBusy = false;
 $('tgBtn').onclick = async e => {
   e.preventDefault(); if (tgBusy) return; tgBusy = true;
   const sid = rid(10), link = `https://t.me/${BOT}?start=${sid}_${answers.join('')}`;
-  $('tgBtn').classList.add('loading');
-  // В бот уходим только когда сервер подтвердил сессию с метками — иначе источник лида потеряется (находка Беты №1).
+  const tgText = $('tgBtn').textContent;
+  $('tgBtn').classList.add('loading'); $('tgBtn').textContent = 'Готуємо кошторис…';
+  // В бот уходим только когда сервер подтвердил сессию с метками — иначе источник лида потеряется.
   let saved = false;
   for (let i = 0; i < 2 && !saved; i++) {
     try { saved = !!(await send({ type: 'session', sid, answers, utm }, 8000)).ok; } catch (err) {}
   }
-  $('tgBtn').classList.remove('loading'); tgBusy = false;
+  $('tgBtn').classList.remove('loading'); $('tgBtn').textContent = tgText; tgBusy = false;
   if (!saved) {
     const m = $('sendMsg'); m.className = 'status-msg err';
     m.textContent = 'Не вдалося підготувати кошторис у Telegram. Спробуйте ще раз або залиште номер нижче.';
@@ -124,7 +126,7 @@ $('tgBtn').onclick = async e => {
 
 // ---------- Сценарий А: заявка на сайте ----------
 // ID заявки живёт в sessionStorage и привязан к номеру: повтор после обрыва или обновления страницы не задвоит лид,
-// а исправленный номер получит новый ID (находки Беты №2 и №6).
+// а исправленный номер получит новый ID.
 let lead = {}; try { lead = JSON.parse(sessionStorage.getItem('sd_lead') || '{}'); } catch (e) {}
 let sending = false;
 const LEAD_DONE = () => { try { return JSON.parse(sessionStorage.getItem('sd_lead_done') || '[]'); } catch (e) { return []; } };

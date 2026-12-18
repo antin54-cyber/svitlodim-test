@@ -20,7 +20,7 @@ const Q = [
 const CONTACT = { call: 'Дзвінок', telegram: 'Telegram', viber: 'Viber' };
 
 // Расчёт — та же формула и таблица, что на сайте (raschet.json).
-const R = {                       // из raschet.json Гаммы (оценка цен 2025–2026)
+const R = {                       // из raschet.json (оценка цен 2025–2026)
   vt: [300, 750, 1800],
   god: [4, 7, 12],
   zhytlo: [1.0, 1.25, 1.15],
@@ -34,7 +34,7 @@ const R = {                       // из raschet.json Гаммы (оценка 
 function rozrahunok(a) {
   const potreba = R.vt[a[1]] * R.god[a[2]] * R.zhytlo[a[0]] / R.glybyna / 1000;
   const kwh = R.yemnist.find(x => x >= potreba);
-  if (!kwh) {                                   // больше самой большой системы каталога — не занижаем (находка Беты №5)
+  if (!kwh) {                                   // больше самой большой системы каталога — не занижаем
     const k = Math.ceil(potreba);
     return { kwh: k, klas: `Індивідуальна система ~${k} кВт·год (кілька модулів АКБ)`, vid: R.individ, do: null,
       tekst: `Індивідуальна система ~${k} кВт·год · від ${grn(R.individ)} грн, точно — після виїзду інженера` };
@@ -54,8 +54,10 @@ const opysVidpovidej = a => a.map((n, i) => Q[i][n]).join(' / ');
 
 /** Телефон Украины → +380XXXXXXXXX или null. Принимает 067 123-45-67, 380671234567, +38 (067) 123 45 67, 8067…, 67… */
 function normTel(v) {
-  let d = String(v || '').replace(/[^\d]/g, '');
-  if (/[^\d\s()+\-.]/.test(String(v || ''))) return null;           // буквы и мусор — отказ
+  // Номера из контактов iOS/Android приходят с невидимыми знаками направления текста и длинными тире — убираем.
+  v = String(v || '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u00a0]/g, ' ').replace(/[\u2010-\u2015\u2212]/g, '-');
+  let d = v.replace(/[^\d]/g, '');
+  if (/[^\d\s()+\-.]/.test(v)) return null;           // буквы и мусор — отказ
   if (d.length === 9) d = '380' + d;
   else if (d.length === 10 && d[0] === '0') d = '38' + d;
   else if (d.length === 11 && d.startsWith('80')) d = '3' + d;
@@ -80,26 +82,37 @@ function zapysatyLid(l) {
   const cache = CacheService.getScriptCache();
   const bulo = cache.get('lead:' + l.id);
   if (bulo) return bulo === l.tel ? 'povtor' : 'inshyi';
-  if (cache.get('tel:' + l.kanal + l.tel)) return 'povtor';            // тот же номер с того же канала за 10 минут
+  if (cache.get('tel:' + l.tel)) return 'povtor';                     // тот же номер (любой канал) за 24 часа
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return 'zanyato';
   let r;
   try {
     const sh = list(LEADS, HEAD);
     if (sh.getRange('B:B').createTextFinder(l.id).matchEntireCell(true).findNext()) return 'povtor'; // кеш истёк — проверка по таблице
+    if (nedavnoTel(sh, l.tel)) return 'povtor';                       // тот же номер за 24 часа — с сайта или из бота
     r = rozrahunok(l.a);
     sh.appendRow([
       Utilities.formatDate(new Date(), TZ, 'dd.MM.yyyy HH:mm:ss'), l.id, l.kanal, chysto(l.imya), "'" + l.tel,
       chysto(l.zvyazok), opysVidpovidej(l.a), r.tekst, ...UTM.map(k => chysto((l.utm || {})[k])), 'Новий']);
     SpreadsheetApp.flush();
     cache.put('lead:' + l.id, l.tel, 21600);
-    cache.put('tel:' + l.kanal + l.tel, '1', 600);
+    cache.put('tel:' + l.tel, '1', 21600);
   } finally { lock.releaseLock(); }
   povidomyty(l, r);                                                    // Telegram — уже без блокировки
   return 'zapysano';
 }
 
-// Ограничение частоты: не больше N действий в минуту на весь сервер (защита от спама и квот).
+// Есть ли этот номер в таблице за последние 24 часа (дубль между каналами и после закрытия вкладки).
+function nedavnoTel(sh, tel) {
+  const za = Date.now() - 24 * 3600 * 1000;
+  return sh.getRange('E:E').createTextFinder(tel).matchEntireCell(true).findAll().some(c => {
+    const t = sh.getRange(c.getRow(), 1).getValue();
+    const d = t instanceof Date ? t : Utilities.parseDate(String(t), TZ, 'dd.MM.yyyy HH:mm:ss');
+    return d.getTime() >= za;
+  });
+}
+
+// Ограничение частоты (защита от спама и квот): по источнику (номер / сессия) и мягкий общий потолок.
 function limit(vyd, n) {
   const c = CacheService.getScriptCache(), k = 'rl:' + vyd + ':' + Math.floor(Date.now() / 60000);
   const v = Number(c.get(k) || 0) + 1; c.put(k, String(v), 120);
@@ -128,7 +141,7 @@ function lidZSaytu(d) {
   if (!a || !tel || !/^W-[A-Za-z0-9]{6,20}$/.test(id) || !CONTACT[d.contact]) return { ok: false };
   const imya = String(d.name || '').trim();
   if (imya.length < 2) return { ok: false };
-  if (!limit('lead', 30)) return { ok: false, kod: 'zanyato' };
+  if (!limit('tel' + tel, 3) || !limit('lead', 300)) return { ok: false, kod: 'zanyato' };
   const rez = zapysatyLid({ id, kanal: 'web', imya, tel, zvyazok: CONTACT[d.contact], a, utm: d.utm });
   return { ok: rez === 'zapysano' || rez === 'povtor', kod: rez };
 }
@@ -137,11 +150,14 @@ function lidZSaytu(d) {
 function sesiya(d) {
   const sid = String(d.sid || ''), a = vidpovidi(d.answers);
   if (!/^[A-Za-z0-9]{6,20}$/.test(sid) || !a) return { ok: false };
-  if (!limit('sess', 60)) return { ok: false, kod: 'zanyato' };
+  if (!limit('sess', 600)) return { ok: false, kod: 'zanyato' };
   const utm = {}; UTM.forEach(k => { if (d.utm && d.utm[k]) utm[k] = String(d.utm[k]).slice(0, 200); });
   const s = JSON.stringify({ a, utm });
   CacheService.getScriptCache().put('s:' + sid, s, 21600);
-  list(SESS, ['Дата', 'ID', 'Дані']).appendRow([Utilities.formatDate(new Date(), TZ, 'dd.MM.yyyy HH:mm:ss'), sid, s]);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { ok: false, kod: 'zanyato' };
+  try { list(SESS, ['Дата', 'ID', 'Дані']).appendRow([Utilities.formatDate(new Date(), TZ, 'dd.MM.yyyy HH:mm:ss'), sid, s]); }
+  finally { lock.releaseLock(); }
   return { ok: true };
 }
 function znaytySesiyu(sid) {
