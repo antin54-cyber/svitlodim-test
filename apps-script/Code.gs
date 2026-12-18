@@ -110,8 +110,9 @@ function nedavniyRiadok(sh, tel) {
   const za = Date.now() - 24 * 3600 * 1000;
   const c = sh.getRange('E:E').createTextFinder(tel).matchEntireCell(true).findAll().filter(x => {
     const t = sh.getRange(x.getRow(), 1).getValue();
-    const d = t instanceof Date ? t : Utilities.parseDate(String(t), TZ, 'dd.MM.yyyy HH:mm:ss');
-    return d.getTime() >= za;
+    // Менеджер мог вписать дату руками не по формату — такая строка не должна ронять новую заявку.
+    try { return (t instanceof Date ? t : Utilities.parseDate(String(t), TZ, 'dd.MM.yyyy HH:mm:ss')).getTime() >= za; }
+    catch (e) { return false; }
   }).pop();
   return c ? c.getRow() : null;
 }
