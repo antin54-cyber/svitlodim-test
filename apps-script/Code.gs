@@ -7,7 +7,7 @@
 const EXEC_URL = 'https://script.google.com/macros/s/AKfycbzYM2as658NNji5HJMs-tG_rRI4wsN-wDy5hAuRPqEYh0oPrf_3ZdFJ-hu97yGpbyTRWw/exec';
 const LEADS = 'Ліди', SESS = 'Сесії', TZ = 'Europe/Kyiv';
 const HEAD = ['Дата/час (Київ)', 'Lead ID', 'Канал', "Ім'я", 'Телефон', 'Спосіб звʼязку', 'Відповіді квізу', 'Розрахунок',
-  'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'Статус'];
+  'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'Статус', 'Повтори'];
 const UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid'];
 
 // Вопросы квиза (индексы ответов приходят с сайта и в start-параметре бота).
@@ -76,40 +76,56 @@ function list(name, head) {
   return sh;
 }
 
-/** Итог записи: 'zapysano' — новая строка; 'povtor' — та же заявка уже есть (не дублируем, клиенту «ок»);
- *  'inshyi' — под этим ID уже другой номер (сайт возьмёт новый ID); 'zanyato' — сервер занят, повторить. */
+/** Итог записи:
+ *  'zapysano'   — новый лид, новая строка;
+ *  'povtor'     — та же самая отправка пришла ещё раз (обрыв связи): ничего не меняем, клиенту «ок»;
+ *  'zvernennya' — клиент с этим номером обратился ещё раз за 24 часа (с сайта или из бота):
+ *                 второго лида нет, в графе «Повтори» отметка, менеджеру сообщение, Lead в рекламу не уходит;
+ *  'inshyi'     — под этим ID уже другой номер;  'zanyato' — сервер занят, повторить. */
 function zapysatyLid(l) {
-  const cache = CacheService.getScriptCache();
-  const bulo = cache.get('lead:' + l.id);
-  if (bulo) return bulo === l.tel ? 'povtor' : 'inshyi';
-  if (cache.get('tel:' + l.tel)) return 'povtor';                     // тот же номер (любой канал) за 24 часа
-  const lock = LockService.getScriptLock();
+  const cache = CacheService.getScriptCache(), lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return 'zanyato';
-  let r;
+  let r, povt = null;
   try {
+    const bulo = cache.get('lead:' + l.id);                            // номер|итог
+    if (bulo) { const [tel, rez] = bulo.split('|'); return tel !== l.tel ? 'inshyi' : rez === 'z' ? 'zvernennya' : 'povtor'; }
     const sh = list(LEADS, HEAD);
     if (sh.getRange('B:B').createTextFinder(l.id).matchEntireCell(true).findNext()) return 'povtor'; // кеш истёк — проверка по таблице
-    if (nedavnoTel(sh, l.tel)) return 'povtor';                       // тот же номер за 24 часа — с сайта или из бота
     r = rozrahunok(l.a);
-    sh.appendRow([
+    const riadok = nedavniyRiadok(sh, l.tel);
+    if (riadok) povt = vidmitytyPovtor(sh, riadok, l);
+    else sh.appendRow([
       Utilities.formatDate(new Date(), TZ, 'dd.MM.yyyy HH:mm:ss'), l.id, l.kanal, chysto(l.imya), "'" + l.tel,
-      chysto(l.zvyazok), opysVidpovidej(l.a), r.tekst, ...UTM.map(k => chysto((l.utm || {})[k])), 'Новий']);
+      chysto(l.zvyazok), opysVidpovidej(l.a), r.tekst, ...UTM.map(k => chysto((l.utm || {})[k])), 'Новий', '']);
     SpreadsheetApp.flush();
-    cache.put('lead:' + l.id, l.tel, 21600);
-    cache.put('tel:' + l.tel, '1', 21600);
+    cache.put('lead:' + l.id, l.tel + (povt ? '|z' : '|n'), 21600);
   } finally { lock.releaseLock(); }
-  povidomyty(l, r);                                                    // Telegram — уже без блокировки
-  return 'zapysano';
+  if (!povt) { povidomyty(l, r); return 'zapysano'; }                  // Telegram — уже без блокировки
+  if (povt.n <= 5) povidomytyPovtor(l, r, povt);                       // дальше только счётчик: менеджера не заваливаем
+  return 'zvernennya';
 }
 
-// Есть ли этот номер в таблице за последние 24 часа (дубль между каналами и после закрытия вкладки).
-function nedavnoTel(sh, tel) {
+// Строка лида с этим номером за последние 24 часа (самая свежая) или null.
+function nedavniyRiadok(sh, tel) {
   const za = Date.now() - 24 * 3600 * 1000;
-  return sh.getRange('E:E').createTextFinder(tel).matchEntireCell(true).findAll().some(c => {
-    const t = sh.getRange(c.getRow(), 1).getValue();
+  const c = sh.getRange('E:E').createTextFinder(tel).matchEntireCell(true).findAll().filter(x => {
+    const t = sh.getRange(x.getRow(), 1).getValue();
     const d = t instanceof Date ? t : Utilities.parseDate(String(t), TZ, 'dd.MM.yyyy HH:mm:ss');
     return d.getTime() >= za;
-  });
+  }).pop();
+  return c ? c.getRow() : null;
+}
+
+// Графа «Повтори»: «🔁 2 · сайт 18.12 09:10 · Telegram 18.12 09:14». Источник первого обращения не трогаем.
+function vidmitytyPovtor(sh, riadok, l) {
+  const kol = HEAD.length;
+  if (sh.getRange(1, kol).getValue() !== HEAD[kol - 1]) sh.getRange(1, kol).setValue(HEAD[kol - 1]).setFontWeight('bold');
+  const bulo = String(sh.getRange(riadok, kol).getValue() || '');
+  const n = Number((bulo.match(/^🔁 (\d+)/u) || [])[1] || 0) + 1;
+  const zapys = (l.kanal === 'web' ? 'сайт' : 'Telegram') + ' ' + Utilities.formatDate(new Date(), TZ, 'dd.MM HH:mm');
+  const isto = bulo.replace(/^🔁 \d+ · /u, '');
+  sh.getRange(riadok, kol).setValue(('🔁 ' + n + ' · ' + (isto ? isto + ' · ' : '') + zapys).slice(0, 500));
+  return { n, id: String(sh.getRange(riadok, 2).getValue()), kanal: String(sh.getRange(riadok, 3).getValue()) };
 }
 
 // Ограничение частоты (защита от спама и квот): по источнику (номер / сессия) и мягкий общий потолок.
@@ -136,6 +152,7 @@ function doPost(e) {
 function doGet() { return ok({ ok: true, service: 'svitlodim' }); }
 const ok = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 
+const PRYINYATO = ['zapysano', 'povtor', 'zvernennya'];                 // клиенту во всех трёх случаях «дякуємо»
 function lidZSaytu(d) {
   const a = vidpovidi(d.answers), tel = normTel(d.phone), id = String(d.leadId || '');
   if (!a || !tel || !/^W-[A-Za-z0-9]{6,20}$/.test(id) || !CONTACT[d.contact]) return { ok: false };
@@ -143,7 +160,7 @@ function lidZSaytu(d) {
   if (imya.length < 2) return { ok: false };
   if (!limit('tel' + tel, 3) || !limit('lead', 300)) return { ok: false, kod: 'zanyato' };
   const rez = zapysatyLid({ id, kanal: 'web', imya, tel, zvyazok: CONTACT[d.contact], a, utm: d.utm });
-  return { ok: rez === 'zapysano' || rez === 'povtor', kod: rez };
+  return { ok: PRYINYATO.includes(rez), kod: rez };
 }
 
 // Сайт перед переходом в бота сохраняет сессию: ответы + метки под коротким ID (start-параметр ≤ 64 знаков).
@@ -198,8 +215,10 @@ function bot(u) {
   if (!tel) { tg('sendMessage', { chat_id: chat, text: 'Перевірте номер: наприклад 067 123 45 67 або натисніть «Поділитися контактом».' }); return; }
   const s = JSON.parse(st);
   const imya = [m.from.first_name, m.from.last_name].filter(Boolean).join(' ') + (m.from.username ? ' (@' + m.from.username + ')' : '');
-  const rez = zapysatyLid({ id: 'T-' + s.sid + '-' + chat, kanal: 'telegram', imya, tel, zvyazok: 'Telegram', a: s.a, utm: s.utm });
-  if (rez === 'zapysano' || rez === 'povtor') {
+  const l = { id: 'T-' + s.sid + '-' + chat, kanal: 'telegram', imya, tel, zvyazok: 'Telegram', a: s.a, utm: s.utm };
+  let rez = zapysatyLid(l);
+  if (rez === 'inshyi') rez = zapysatyLid({ ...l, id: l.id + '-' + tel.slice(-4) });   // клиент исправил номер по той же ссылке
+  if (PRYINYATO.includes(rez)) {
     cache.remove('c:' + chat);
     tg('sendMessage', { chat_id: chat, text: 'Дякуємо! Інженер напише вам у Telegram протягом 15 хвилин у робочий час.', reply_markup: { remove_keyboard: true } });
   } else {
@@ -214,6 +233,19 @@ function povidomyty(l, r) {
     `🏠 ${esc(opysVidpovidej(l.a))}\n⚡ <b>${esc(r.tekst)}</b>\n\n` +
     `📊 ${esc(u.utm_source || '—')} / ${esc(u.utm_medium || '—')} / ${esc(u.utm_campaign || '—')}` +
     (u.utm_content ? `\n🎬 креатив: ${esc(u.utm_content)}` : '') + `\n🆔 ${l.id}`;
+  return nadislaty(text, l.id);
+}
+
+function povidomytyPovtor(l, r, p) {
+  const kanal = k => (k === 'web' ? '🌐 сайт' : '✈️ Telegram');
+  return nadislaty(`🔁 <b>Клієнт звернувся ще раз</b> (повтор №${p.n}) · ${kanal(l.kanal)}\n` +
+    `👤 ${esc(l.imya)}\n📞 ${l.tel}\n💬 ${esc(l.zvyazok)}\n\n` +
+    `🏠 ${esc(opysVidpovidej(l.a))}\n⚡ <b>${esc(r.tekst)}</b>\n\n` +
+    `Це не новий лід. Перша заявка: ${kanal(p.kanal)}, 🆔 ${esc(p.id)}`, p.id);
+}
+
+// Отправка менеджеру с проверкой ответа. id — строка лида, которую подсветить, если не дошло.
+function nadislaty(text, id) {
   const chat = PropertiesService.getScriptProperties().getProperty('ADMIN_CHAT_ID');
   let vidp = '';
   for (let i = 0; i < 3; i++) {
@@ -223,9 +255,9 @@ function povidomyty(l, r) {
     Utilities.sleep(1000 * (i + 1));
   }
   // Не дошло — лид не теряется: строка в «Помилки» и жёлтая подсветка лида, менеджер увидит в таблице.
-  list('Помилки', ['Дата', 'Lead ID', 'Що сталося']).appendRow([Utilities.formatDate(new Date(), TZ, 'dd.MM.yyyy HH:mm:ss'), l.id, 'сповіщення не надіслано: ' + vidp]);
+  list('Помилки', ['Дата', 'Lead ID', 'Що сталося']).appendRow([Utilities.formatDate(new Date(), TZ, 'dd.MM.yyyy HH:mm:ss'), id, 'сповіщення не надіслано: ' + vidp]);
   const sh = SpreadsheetApp.getActive().getSheetByName(LEADS);
-  const f = sh.getRange('B:B').createTextFinder(l.id).matchEntireCell(true).findNext();
+  const f = sh.getRange('B:B').createTextFinder(id).matchEntireCell(true).findNext();
   if (f) sh.getRange(f.getRow(), 1, 1, HEAD.length).setBackground('#fff2a8');
   return false;
 }

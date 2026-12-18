@@ -148,7 +148,7 @@ $('leadForm').addEventListener('submit', async e => {
       throw new Error('rejected');
     }
     const done = LEAD_DONE();
-    if (!done.includes(leadId)) {                                   // Lead — один раз на заявку, даже при повторе
+    if (r.kod !== 'zvernennya' && !done.includes(leadId)) {         // Lead — один раз на клиента: повторное обращение за 24 часа не считаем
       track('Lead', { lead_id: leadId, channel: 'web', value_from: calc(answers).tsina_vid_grn, currency: 'UAH' });
       try { sessionStorage.setItem('sd_lead_done', JSON.stringify(done.concat(leadId))); } catch (e) {}
     }
