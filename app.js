@@ -83,7 +83,12 @@ function show() {
 function calc(a) {
   const q = T.quiz.pytannya, id = (n) => q[n].options[a[n]].id;
   const raw = R.navantazhennya_vt[id(1)] * R.godyny[id(2)] * R.koef_zhytla[id(0)] / 1000 / R.dod;
-  return R.systemy.find(s => s.yemnist_kvtg >= raw) || R.systemy[R.systemy.length - 1];
+  const s = R.systemy.find(x => x.yemnist_kvtg >= raw);
+  if (s) return s;
+  // Больше самой большой системы — не занижаем, показываем индивидуальный расчёт (то же правило на сервере).
+  const k = Math.ceil(raw);
+  return { yemnist_kvtg: k, yemnist_tekst: `~${k} кВт·год`, klas: 'Індивідуальна система (кілька модулів АКБ)',
+    tsina_vid_grn: 350000, tsina_tekst: 'від 350 000 грн — точно після виїзду інженера' };
 }
 
 $('startBtn').onclick = () => {
@@ -102,31 +107,56 @@ $('tgBtn').onclick = async e => {
   e.preventDefault(); if (tgBusy) return; tgBusy = true;
   const sid = rid(10), link = `https://t.me/${BOT}?start=${sid}_${answers.join('')}`;
   $('tgBtn').classList.add('loading');
-  try { await send({ type: 'session', sid, answers, utm }, 8000); }
-  catch (err) { /* сессия не сохранилась — бот всё равно посчитает по ответам из ссылки */ }
-  track('GoToTelegram', { sid });
+  // В бот уходим только когда сервер подтвердил сессию с метками — иначе источник лида потеряется (находка Беты №1).
+  let saved = false;
+  for (let i = 0; i < 2 && !saved; i++) {
+    try { saved = !!(await send({ type: 'session', sid, answers, utm }, 8000)).ok; } catch (err) {}
+  }
   $('tgBtn').classList.remove('loading'); tgBusy = false;
+  if (!saved) {
+    const m = $('sendMsg'); m.className = 'status-msg err';
+    m.textContent = 'Не вдалося підготувати кошторис у Telegram. Спробуйте ще раз або залиште номер нижче.';
+    return;
+  }
+  track('GoToTelegram', { sid });
   location.href = link;
 };
 
 // ---------- Сценарий А: заявка на сайте ----------
-let leadId = null, sending = false;
+// ID заявки живёт в sessionStorage и привязан к номеру: повтор после обрыва или обновления страницы не задвоит лид,
+// а исправленный номер получит новый ID (находки Беты №2 и №6).
+let lead = {}; try { lead = JSON.parse(sessionStorage.getItem('sd_lead') || '{}'); } catch (e) {}
+let sending = false;
+const LEAD_DONE = () => { try { return JSON.parse(sessionStorage.getItem('sd_lead_done') || '[]'); } catch (e) { return []; } };
 $('leadForm').addEventListener('submit', async e => {
   e.preventDefault(); if (sending) return;
   const msg = $('sendMsg'), say = (t, ok) => { msg.textContent = t; msg.className = 'status-msg ' + (ok ? 'ok' : 'err'); };
   const name = $('name').value.trim(), phone = normTel($('phone').value);
   if (name.length < 2) return say("Вкажіть, будь ласка, ім'я.", false);
   if (!phone) return say(T.forma.pomylkaNomera, false);
-  sending = true; leadId = leadId || 'W-' + rid(12);              // тот же ID при повторе: сервер не задвоит
+  if (!lead.id || lead.tel !== phone) lead = { id: 'W-' + rid(12), tel: phone };
+  try { sessionStorage.setItem('sd_lead', JSON.stringify(lead)); } catch (e) {}
+  sending = true; const leadId = lead.id;
   const btn = $('sendBtn'); btn.disabled = true; btn.classList.add('loading'); say(T.forma.nadsylayu, true);
   try {
     const r = await send({ type: 'lead', leadId, name, phone, contact: $('contact').value, answers, utm }, 15000);
-    if (!r.ok) { say('Перевірте імʼя та номер і спробуйте ще раз.', false); throw new Error('rejected'); }
-    track('Lead', { lead_id: leadId, channel: 'web', value_from: calc(answers).tsina_vid_grn, currency: 'UAH' });
-    say(T.forma.gotovo, true); $('leadForm').querySelectorAll('input,select,button').forEach(x => x.disabled = true);
-    leadId = null; btn.classList.remove('loading'); return;
+    if (!r.ok) {
+      if (r.kod === 'inshyi') lead = {};                            // ID занят другим номером — следующий раз новый
+      say(r.kod === 'zanyato' ? 'Сервер зайнятий, спробуйте ще раз за хвилину.' : 'Перевірте імʼя та номер і спробуйте ще раз.', false);
+      throw new Error('rejected');
+    }
+    const done = LEAD_DONE();
+    if (!done.includes(leadId)) {                                   // Lead — один раз на заявку, даже при повторе
+      track('Lead', { lead_id: leadId, channel: 'web', value_from: calc(answers).tsina_vid_grn, currency: 'UAH' });
+      try { sessionStorage.setItem('sd_lead_done', JSON.stringify(done.concat(leadId))); } catch (e) {}
+    }
+    const kanal = $('contact').value;
+    say(kanal === 'call' ? T.forma.gotovo : `Готово! Інженер напише вам у ${kanal === 'viber' ? 'Viber' : 'Telegram'} протягом 15 хвилин у робочий час.`, true);
+    $('leadForm').querySelectorAll('input,select,button').forEach(x => x.disabled = true);
+    lead = {}; try { sessionStorage.removeItem('sd_lead'); } catch (e) {}
+    btn.classList.remove('loading'); return;
   } catch (err) {
-    if (err.message !== 'rejected') say(err.name === 'AbortError' ? 'Сервер відповідає повільно. Спробуйте ще раз — заявка не задвоїться.' : T.forma.pomylkaMerezhi, false);
+    if (err.message !== 'rejected') say(err.name === 'AbortError' ? 'Сервер відповідає повільно. Спробуйте ще раз — повторна заявка з тим самим номером не задвоїться.' : T.forma.pomylkaMerezhi, false);
   }
   btn.disabled = false; btn.classList.remove('loading'); sending = false;
 });

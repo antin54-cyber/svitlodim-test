@@ -27,12 +27,18 @@ const R = {                       // из raschet.json Гаммы (оценка 
   glybyna: 0.8,
   yemnist: [2.5, 5, 10, 15, 20],
   klas: { 2.5: 'Базова 2,5 кВт·год + інвертор 3 кВт', 5: 'Комфорт 5 кВт·год + інвертор 5–6 кВт', 10: 'Оптимальна 10 кВт·год + інвертор 6 кВт', 15: 'Посилена 15 кВт·год + інвертор 8–10 кВт', 20: 'Максимальна 20 кВт·год + інвертор 10–12 кВт' },
+  individ: 350000,                // от, грн — индивидуальная система больше 20 кВт·год
   cina: { 2.5: [65000, 85000], 5: [88000, 115000], 10: [135000, 175000], 15: [195000, 250000], 20: [265000, 350000] },
 };
 
 function rozrahunok(a) {
   const potreba = R.vt[a[1]] * R.god[a[2]] * R.zhytlo[a[0]] / R.glybyna / 1000;
-  const kwh = R.yemnist.find(x => x >= potreba) || R.yemnist[R.yemnist.length - 1];
+  const kwh = R.yemnist.find(x => x >= potreba);
+  if (!kwh) {                                   // больше самой большой системы каталога — не занижаем (находка Беты №5)
+    const k = Math.ceil(potreba);
+    return { kwh: k, klas: `Індивідуальна система ~${k} кВт·год (кілька модулів АКБ)`, vid: R.individ, do: null,
+      tekst: `Індивідуальна система ~${k} кВт·год · від ${grn(R.individ)} грн, точно — після виїзду інженера` };
+  }
   const c = R.cina[kwh];
   return { kwh, klas: R.klas[kwh], vid: c[0], do: c[1],
     tekst: `${R.klas[kwh]} · ${grn(c[0])}–${grn(c[1])} грн` };
@@ -68,19 +74,36 @@ function list(name, head) {
   return sh;
 }
 
+/** Итог записи: 'zapysano' — новая строка; 'povtor' — та же заявка уже есть (не дублируем, клиенту «ок»);
+ *  'inshyi' — под этим ID уже другой номер (сайт возьмёт новый ID); 'zanyato' — сервер занят, повторить. */
 function zapysatyLid(l) {
-  const lock = LockService.getScriptLock(); lock.waitLock(10000);
+  const cache = CacheService.getScriptCache();
+  const bulo = cache.get('lead:' + l.id);
+  if (bulo) return bulo === l.tel ? 'povtor' : 'inshyi';
+  if (cache.get('tel:' + l.kanal + l.tel)) return 'povtor';            // тот же номер с того же канала за 10 минут
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return 'zanyato';
+  let r;
   try {
-    const cache = CacheService.getScriptCache();
-    if (cache.get('lead:' + l.id)) return false;                       // повтор того же лида
-    const r = rozrahunok(l.a);
-    list(LEADS, HEAD).appendRow([
+    const sh = list(LEADS, HEAD);
+    if (sh.getRange('B:B').createTextFinder(l.id).matchEntireCell(true).findNext()) return 'povtor'; // кеш истёк — проверка по таблице
+    r = rozrahunok(l.a);
+    sh.appendRow([
       Utilities.formatDate(new Date(), TZ, 'dd.MM.yyyy HH:mm:ss'), l.id, l.kanal, chysto(l.imya), "'" + l.tel,
       chysto(l.zvyazok), opysVidpovidej(l.a), r.tekst, ...UTM.map(k => chysto((l.utm || {})[k])), 'Новий']);
-    cache.put('lead:' + l.id, '1', 21600);
-    povidomyty(l, r);
-    return true;
+    SpreadsheetApp.flush();
+    cache.put('lead:' + l.id, l.tel, 21600);
+    cache.put('tel:' + l.kanal + l.tel, '1', 600);
   } finally { lock.releaseLock(); }
+  povidomyty(l, r);                                                    // Telegram — уже без блокировки
+  return 'zapysano';
+}
+
+// Ограничение частоты: не больше N действий в минуту на весь сервер (защита от спама и квот).
+function limit(vyd, n) {
+  const c = CacheService.getScriptCache(), k = 'rl:' + vyd + ':' + Math.floor(Date.now() / 60000);
+  const v = Number(c.get(k) || 0) + 1; c.put(k, String(v), 120);
+  return v <= n;
 }
 
 // ---------- Вход: сайт (JSON text/plain) и вебхук Telegram (?tg=TG_SECRET) ----------
@@ -105,14 +128,16 @@ function lidZSaytu(d) {
   if (!a || !tel || !/^W-[A-Za-z0-9]{6,20}$/.test(id) || !CONTACT[d.contact]) return { ok: false };
   const imya = String(d.name || '').trim();
   if (imya.length < 2) return { ok: false };
-  zapysatyLid({ id, kanal: 'web', imya, tel, zvyazok: CONTACT[d.contact], a, utm: d.utm });
-  return { ok: true };
+  if (!limit('lead', 30)) return { ok: false, kod: 'zanyato' };
+  const rez = zapysatyLid({ id, kanal: 'web', imya, tel, zvyazok: CONTACT[d.contact], a, utm: d.utm });
+  return { ok: rez === 'zapysano' || rez === 'povtor', kod: rez };
 }
 
 // Сайт перед переходом в бота сохраняет сессию: ответы + метки под коротким ID (start-параметр ≤ 64 знаков).
 function sesiya(d) {
   const sid = String(d.sid || ''), a = vidpovidi(d.answers);
   if (!/^[A-Za-z0-9]{6,20}$/.test(sid) || !a) return { ok: false };
+  if (!limit('sess', 60)) return { ok: false, kod: 'zanyato' };
   const utm = {}; UTM.forEach(k => { if (d.utm && d.utm[k]) utm[k] = String(d.utm[k]).slice(0, 200); });
   const s = JSON.stringify({ a, utm });
   CacheService.getScriptCache().put('s:' + sid, s, 21600);
@@ -142,7 +167,8 @@ function bot(u) {
     const a = (s && s.a) || vidpovidi(kod);
     if (!a) { tg('sendMessage', { chat_id: chat, text: 'Вітаю! Це бот СвітлоДім. Пройдіть короткий розрахунок на сайті, щоб отримати кошторис.' }); return; }
     const r = rozrahunok(a);
-    cache.put('c:' + chat, JSON.stringify({ sid: sid || ('x' + chat), a, utm: (s && s.utm) || {} }), 21600);
+    const utm = s ? s.utm : { utm_source: '(мітки втрачено: сесію не знайдено)' };
+    cache.put('c:' + chat, JSON.stringify({ sid: sid || ('x' + Date.now()), a, utm }), 21600);
     tg('sendMessage', { chat_id: chat, parse_mode: 'HTML',
       text: `Вітаю, ${esc(m.from.first_name || '')}! Ваш розрахунок:\n\n<b>${esc(r.tekst)}</b>\n${esc(opysVidpovidej(a))}\n\nНадішліть номер телефону — інженер надішле детальний кошторис і проконсультує.`,
       reply_markup: { keyboard: [[{ text: '📱 Поділитися контактом', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true } });
@@ -156,9 +182,13 @@ function bot(u) {
   if (!tel) { tg('sendMessage', { chat_id: chat, text: 'Перевірте номер: наприклад 067 123 45 67 або натисніть «Поділитися контактом».' }); return; }
   const s = JSON.parse(st);
   const imya = [m.from.first_name, m.from.last_name].filter(Boolean).join(' ') + (m.from.username ? ' (@' + m.from.username + ')' : '');
-  zapysatyLid({ id: 'T-' + s.sid, kanal: 'telegram', imya, tel, zvyazok: 'Telegram', a: s.a, utm: s.utm });
-  cache.remove('c:' + chat);
-  tg('sendMessage', { chat_id: chat, text: 'Дякуємо! Інженер звʼяжеться з вами протягом 15 хвилин у робочий час.', reply_markup: { remove_keyboard: true } });
+  const rez = zapysatyLid({ id: 'T-' + s.sid + '-' + chat, kanal: 'telegram', imya, tel, zvyazok: 'Telegram', a: s.a, utm: s.utm });
+  if (rez === 'zapysano' || rez === 'povtor') {
+    cache.remove('c:' + chat);
+    tg('sendMessage', { chat_id: chat, text: 'Дякуємо! Інженер напише вам у Telegram протягом 15 хвилин у робочий час.', reply_markup: { remove_keyboard: true } });
+  } else {
+    tg('sendMessage', { chat_id: chat, text: 'Не вдалося зберегти заявку, надішліть номер ще раз за хвилину.' });
+  }
 }
 
 function povidomyty(l, r) {
@@ -168,7 +198,20 @@ function povidomyty(l, r) {
     `🏠 ${esc(opysVidpovidej(l.a))}\n⚡ <b>${esc(r.tekst)}</b>\n\n` +
     `📊 ${esc(u.utm_source || '—')} / ${esc(u.utm_medium || '—')} / ${esc(u.utm_campaign || '—')}` +
     (u.utm_content ? `\n🎬 креатив: ${esc(u.utm_content)}` : '') + `\n🆔 ${l.id}`;
-  tg('sendMessage', { chat_id: PropertiesService.getScriptProperties().getProperty('ADMIN_CHAT_ID'), text, parse_mode: 'HTML' });
+  const chat = PropertiesService.getScriptProperties().getProperty('ADMIN_CHAT_ID');
+  let vidp = '';
+  for (let i = 0; i < 3; i++) {
+    const res = tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML' });
+    if (res.getResponseCode() === 200) return true;
+    vidp = res.getResponseCode() + ' ' + res.getContentText().slice(0, 200);
+    Utilities.sleep(1000 * (i + 1));
+  }
+  // Не дошло — лид не теряется: строка в «Помилки» и жёлтая подсветка лида, менеджер увидит в таблице.
+  list('Помилки', ['Дата', 'Lead ID', 'Що сталося']).appendRow([Utilities.formatDate(new Date(), TZ, 'dd.MM.yyyy HH:mm:ss'), l.id, 'сповіщення не надіслано: ' + vidp]);
+  const sh = SpreadsheetApp.getActive().getSheetByName(LEADS);
+  const f = sh.getRange('B:B').createTextFinder(l.id).matchEntireCell(true).findNext();
+  if (f) sh.getRange(f.getRow(), 1, 1, HEAD.length).setBackground('#fff2a8');
+  return false;
 }
 
 const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
