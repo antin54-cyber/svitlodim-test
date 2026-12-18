@@ -4,6 +4,7 @@
  * Таблица: скрипт привязан к ней (Розширення → Apps Script). Листы «Ліди» и «Сесії» создаются сами.
  */
 
+const EXEC_URL = 'https://script.google.com/macros/s/AKfycbzYM2as658NNji5HJMs-tG_rRI4wsN-wDy5hAuRPqEYh0oPrf_3ZdFJ-hu97yGpbyTRWw/exec';
 const LEADS = 'Ліди', SESS = 'Сесії', TZ = 'Europe/Kyiv';
 const HEAD = ['Дата/час (Київ)', 'Lead ID', 'Канал', "Ім'я", 'Телефон', 'Спосіб звʼязку', 'Відповіді квізу', 'Розрахунок',
   'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'Статус'];
@@ -175,7 +176,8 @@ function tg(method, body) {
 // ---------- Запустить вручную один раз после «Нове розгортання» ----------
 function ustanovytyVebhuk() {
   const p = PropertiesService.getScriptProperties();
-  const url = ScriptApp.getService().getUrl() + '?tg=' + encodeURIComponent(p.getProperty('TG_SECRET'));
+  // Из редактора getService().getUrl() отдаёт адрес /dev (только для владельца → Telegram получает 401). Нужен рабочий /exec.
+  const url = EXEC_URL + '?tg=' + encodeURIComponent(p.getProperty('TG_SECRET'));
   Logger.log(tg('setWebhook', { url, allowed_updates: ['message'], drop_pending_updates: true }).getContentText());
 }
 // Узнать ADMIN_CHAT_ID: добавить бота в группу, написать в группе что-нибудь, запустить ДО установки вебхука.
@@ -187,3 +189,5 @@ function testTel() {
   const bad = Object.keys(t).filter(k => normTel(k) !== t[k]);
   Logger.log(bad.length ? 'ошибки: ' + bad.join(' | ') : 'всё верно');
 }
+// Диагностика: что Telegram знает о вебхуке (адрес, последняя ошибка, очередь).
+function infoVebhuk() { Logger.log(tg('getWebhookInfo', {}).getContentText()); }
