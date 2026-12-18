@@ -87,7 +87,12 @@ function zapysatyLid(l) {
 function doPost(e) {
   const p = PropertiesService.getScriptProperties();
   let d; try { d = JSON.parse(e.postData.contents); } catch (err) { return ok({ ok: false }); }
-  if (e.parameter.tg) { if (e.parameter.tg === p.getProperty('TG_SECRET')) bot(d); return ok({ ok: true }); }
+  // Telegram: ответ ContentService уходит через 302, Telegram считает это ошибкой и повторяет апдейт,
+  // а следующие сообщения стоят в очереди. HtmlService отвечает 200 без перенаправления.
+  if (e.parameter.tg) {
+    if (e.parameter.tg === p.getProperty('TG_SECRET')) { try { bot(d); } catch (err) { console.error(err); } }
+    return HtmlService.createHtmlOutput('ok');
+  }
   if (d.type === 'session') return ok(sesiya(d));
   if (d.type === 'lead') return ok(lidZSaytu(d));
   return ok({ ok: false });
